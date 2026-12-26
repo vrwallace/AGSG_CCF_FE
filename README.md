@@ -592,27 +592,27 @@ THEME MENU (SELECT)
   B             Close menu
   L1 / R1       Switch tab (THEME / DISPLAY / OPTIONS)
 
+21. CONTROLLER CONFIGURATION & RECOVERY NOTES (vrwallace — Rev 1.7 Port)
 
-
-21. CONTROLLER CONFIGURATION & RECOVERY NOTES (vrwallace)
+- EXTERNAL USB / 8BITDO / XBOX GAMEPADS:
+  Rev 1.7 natively supports multi-player ordering via TOOLS > Connected Controllers
+  (P1-P5 + Xbox mode). This fork additionally normalizes external USB gamepad hats,
+  analog sticks, and button indices inside launcher_poll() while preserving Rev 1.7's
+  portrait/vertical D-pad rotation for the built-in handheld controller.
 
 - LAUNCHER CONTROLLER INITIALIZATION (launcher.sh):
-  The launcher runner script launcher.sh must invoke gsgparm directly rather than
-  relying solely on manage_leds.sh in order to initialize the console hardware
-  buttons and D-Pad into joystick mode:
+  On Gamestation Go / Mega, launcher.sh initializes LEDs and controls via manage_leds.sh
+  (or gsgparm fallback):
     [ -x /mnt/sdcard/bin/gsgparm ] && /mnt/sdcard/bin/gsgparm -0 all -1 A,B,X,Y,dpad,L1,R1,1,3,7,9 -k 18
     [ -x /sdcard/bin/gsgparm ] && /sdcard/bin/gsgparm -0 all -1 A,B,X,Y,dpad,L1,R1,1,3,7,9 -k 18
-  Without 'gsgparm -k 18', the handheld controls will not respond in the launcher menu.
 
-- RETROARCH HANDHELD CONTROLS (retroarch.cfg & handheld_mode.cfg):
-  For standard handheld play using the built-in console controls:
-    input_player1_joypad_index = "0"
-  If set to "2" (often caused by external multi-gamepad patches), RetroArch ignores
-  the built-in controls and listens for a 3rd joypad, causing controls to appear dead in games.
-
-- OTA UPDATE SELF-HEALING:
+- OTA UPDATE SELF-HEALING & GITHUB UPDATER:
+  TOOLS > Update from GitHub (vrwallace) runs bin/update_from_github.sh over Wi-Fi.
   Keep a persistent copy of your custom compiled launcher as:
     bin/AGSG_CCF_FE/launcher.vrwallace
-  The self-healing launcher.sh runner will automatically detect if an on-device Wi-Fi
-  update (download_updates.zip) overwrote launcher with the stock release, and restore
-  launcher.vrwallace automatically on boot.
+  so self-healing launcher.sh automatically restores it if an official OTA update
+  replaces bin/AGSG_CCF_FE/launcher.
+
+
+
+

@@ -4,6 +4,7 @@
 # Usage: ./build.sh [clean]
 
 set -e
+set -o pipefail   # a failed compilation must stop the script (before, 'tee' hid the error and an OLD binary was reported as a successful build)
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCKER_IMAGE="gamestation-sdk-armhf:latest"
@@ -28,7 +29,7 @@ fi
 # Build
 BUILD_TS="$(date '+%Y-%m-%d %H:%M:%S')"
 
-$DOCKER_CMD run --rm -v "$PROJECT_DIR":/build "$DOCKER_IMAGE" \
+if ! $DOCKER_CMD run --rm -v "$PROJECT_DIR":/build "$DOCKER_IMAGE" \
   bash -c "cd /build && \
     arm-linux-gnueabihf-g++ $SOURCE_FILE -o $OUTPUT_BINARY \
     \"-DBUILD_TIMESTAMP=\\\"$BUILD_TS\\\"\" \
@@ -40,7 +41,11 @@ $DOCKER_CMD run --rm -v "$PROJECT_DIR":/build "$DOCKER_IMAGE" \
     -lm -lz -lpthread \
     -O3 -ffast-math -flto -fomit-frame-pointer -funroll-loops \
     -Wall -Wextra -std=c++11" \
-  2>&1 | tee build.log
+  2>&1 | tee build.log; then
+    echo ""
+    echo "❌ COMPILATION FAILED - the ARM binary was NOT updated. See the 'error:' lines above (or build.log)."
+    exit 1
+fi
 
 # Verify binary
 if [ -f "$PROJECT_DIR/$OUTPUT_BINARY" ]; then
@@ -53,12 +58,13 @@ if [ -f "$PROJECT_DIR/$OUTPUT_BINARY" ]; then
     echo "🎯 Architecture: $ARCH EABI5 NEON"
     echo "⚡ Optimizations: O3 LTO ffast-math neon32"
     echo ""
-    if [ "$1" = "--with-preview" ]; then
+    if [ "${1:-}" = "--with-preview" ]; then
         if [ -f "$PROJECT_DIR/build_native.sh" ]; then
             echo "🖥️  Building native preview binary..."
             bash "$PROJECT_DIR/build_native.sh" || true
         fi
         if [ -f "$PROJECT_DIR/build_preview.sh" ]; then
+            echo ""
             echo "🖥️  Building cross-platform preview binary..."
             bash "$PROJECT_DIR/build_preview.sh" || true
         fi
