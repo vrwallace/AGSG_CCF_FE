@@ -594,11 +594,10 @@ THEME MENU (SELECT)
 
 21. CONTROLLER CONFIGURATION & RECOVERY NOTES (vrwallace — Rev 1.7 Port)
 
-- EXTERNAL USB / 8BITDO / XBOX GAMEPADS:
-  Rev 1.7 natively supports multi-player ordering via TOOLS > Connected Controllers
-  (P1-P5 + Xbox mode). This fork additionally normalizes external USB gamepad hats,
-  analog sticks, and button indices inside launcher_poll() while preserving Rev 1.7's
-  portrait/vertical D-pad rotation for the built-in handheld controller.
+- EXTERNAL CONTROLLERS:
+  Rev 1.7 natively supports built-in GSG/Mega controls, LiteStar wireless gamepads,
+  and Xbox/USB controllers via TOOLS > Connected Controllers (P1-P5 + Xbox mode)
+  without overriding native SDL button mappings in launcher_poll().
 
 - LAUNCHER CONTROLLER INITIALIZATION (launcher.sh):
   On Gamestation Go / Mega, launcher.sh initializes LEDs and controls via manage_leds.sh

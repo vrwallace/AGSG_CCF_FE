@@ -370,177 +370,13 @@ static int launcher_get_logical(SDL_Renderer* r, int* w, int* h) {
     if (g_port_active && g_port_tex) { if (w) *w = g_sw; if (h) *h = g_sh; return 0; }
     SDL_RenderGetLogicalSize(r, w, h); return 0;
 }
-// External USB / 8BitDo / Xbox gamepad normalization (hat, analog stick & button remapping)
-static std::vector<SDL_Event>          s_pending_joy_events;
-static std::map<SDL_JoystickID, Uint8> s_hat_states;
-static std::map<SDL_JoystickID, int>   s_axis_x_states;
-static std::map<SDL_JoystickID, int>   s_axis_y_states;
-static std::map<SDL_JoystickID, bool>  s_builtin_joy_cache;
-
-static void queue_fake_joy_button(Uint32 type, Uint8 button) {
-    SDL_Event fake;
-    SDL_memset(&fake, 0, sizeof(fake));
-    fake.type = type;
-    fake.jbutton.which = (SDL_JoystickID)-1;
-    fake.jbutton.padding1 = PORT_FAKE_MARK;
-    fake.jbutton.button = button;
-    fake.jbutton.state = (type == SDL_JOYBUTTONDOWN) ? SDL_PRESSED : SDL_RELEASED;
-    s_pending_joy_events.push_back(fake);
-}
-
-static int map_external_joystick_button(int raw_btn) {
-    if (raw_btn >= 28) return raw_btn; // Internal codes (28=Home, 29=Up, 30=Left, 31=Right, 32=Down)
-    switch (raw_btn) {
-        case 0:  return 1;  // USB A -> Action 1 (A / Confirm / Enter)
-        case 1:  return 3;  // USB B -> Action 3 (B / Back / Cancel)
-        case 2:  return 0;  // USB X -> Action 0 (X / Search / Random)
-        case 3:  return 4;  // USB Y -> Action 4 (Y / Favorite)
-        case 4:  return 2;  // USB L1 -> Action 2 (L1 / Page Up / Prev Tab)
-        case 5:  return 5;  // USB R1 -> Action 5 (R1 / Page Down / Next Tab)
-        case 6:  return 6;  // USB Select / Back -> Action 6 (Select / Theme Menu)
-        case 7:  return 7;  // USB Start -> Action 7 (Start / Collections)
-        case 8:  return 28; // USB Home / Guide / Xbox Button -> Action 28 (Home)
-        case 9:  return 28; // Thumbstick click / secondary Guide
-        case 10: return 28; // Guide button on alternate gamepads
-        case 12: return 28; // PS button
-        default: return raw_btn;
-    }
-}
-
-static bool is_builtin_agpio(SDL_JoystickID jid) {
-    if (jid == (SDL_JoystickID)-1) return false;
-    auto it = s_builtin_joy_cache.find(jid);
-    if (it != s_builtin_joy_cache.end()) return it->second;
-
-    SDL_Joystick* joy = SDL_JoystickFromInstanceID(jid);
-    if (!joy) {
-        for (int i = 0; i < SDL_NumJoysticks(); i++) {
-            SDL_Joystick* j = SDL_JoystickOpen(i);
-            if (j && SDL_JoystickInstanceID(j) == jid) {
-                joy = j;
-                break;
-            }
-        }
-    }
-    bool is_builtin = false;
-    if (joy) {
-        const char* cname = SDL_JoystickName(joy);
-        std::string name = cname ? cname : "";
-        for (char& c : name) c = (char)tolower((unsigned char)c);
-        if (name.find("agpio") != std::string::npos || name.find("gpio") != std::string::npos || name.find("keys") != std::string::npos) {
-            is_builtin = true;
-        } else {
-            int hats = SDL_JoystickNumHats(joy);
-            int axes = SDL_JoystickNumAxes(joy);
-            int btns = SDL_JoystickNumButtons(joy);
-            // Built-in console controller on GSG has 0 hats, 0 axes, and >= 28 buttons
-            if (hats == 0 && axes == 0 && btns >= 28) {
-                is_builtin = true;
-            }
-        }
-    }
-    s_builtin_joy_cache[jid] = is_builtin;
-    return is_builtin;
-}
-
 static int launcher_poll(SDL_Event* ev) {
-    if (!s_pending_joy_events.empty()) {
-        *ev = s_pending_joy_events.front();
-        s_pending_joy_events.erase(s_pending_joy_events.begin());
-        return 1;
+    int r = SDL_PollEvent(ev);
+    if (r && g_portrait && (ev->type == SDL_JOYBUTTONDOWN || ev->type == SDL_JOYBUTTONUP) && ev->jbutton.padding1 != PORT_FAKE_MARK) {
+        int b = ev->jbutton.button;
+        if (b >= 29 && b <= 32 && port_joy_is_builtin(ev->jbutton.which)) ev->jbutton.button = (Uint8)portrait_dpad(b);
     }
-
-    while (SDL_PollEvent(ev)) {
-        if (ev->type == SDL_JOYDEVICEADDED) {
-            SDL_Joystick* j = SDL_JoystickOpen(ev->jdevice.which);
-            if (j) is_builtin_agpio(SDL_JoystickInstanceID(j));
-            return 1;
-        }
-        if (ev->type == SDL_JOYDEVICEREMOVED) {
-            s_hat_states.erase(ev->jdevice.which);
-            s_axis_x_states.erase(ev->jdevice.which);
-            s_axis_y_states.erase(ev->jdevice.which);
-            s_builtin_joy_cache.erase(ev->jdevice.which);
-            return 1;
-        }
-        if (ev->type == SDL_JOYHATMOTION) {
-            SDL_JoystickID jid = ev->jhat.which;
-            Uint8 old_val = s_hat_states[jid];
-            Uint8 new_val = ev->jhat.value;
-            s_hat_states[jid] = new_val;
-
-            if (!(old_val & SDL_HAT_UP) && (new_val & SDL_HAT_UP))        queue_fake_joy_button(SDL_JOYBUTTONDOWN, 29);
-            else if ((old_val & SDL_HAT_UP) && !(new_val & SDL_HAT_UP))   queue_fake_joy_button(SDL_JOYBUTTONUP, 29);
-
-            if (!(old_val & SDL_HAT_DOWN) && (new_val & SDL_HAT_DOWN))    queue_fake_joy_button(SDL_JOYBUTTONDOWN, 32);
-            else if ((old_val & SDL_HAT_DOWN) && !(new_val & SDL_HAT_DOWN)) queue_fake_joy_button(SDL_JOYBUTTONUP, 32);
-
-            if (!(old_val & SDL_HAT_LEFT) && (new_val & SDL_HAT_LEFT))    queue_fake_joy_button(SDL_JOYBUTTONDOWN, 30);
-            else if ((old_val & SDL_HAT_LEFT) && !(new_val & SDL_HAT_LEFT)) queue_fake_joy_button(SDL_JOYBUTTONUP, 30);
-
-            if (!(old_val & SDL_HAT_RIGHT) && (new_val & SDL_HAT_RIGHT))  queue_fake_joy_button(SDL_JOYBUTTONDOWN, 31);
-            else if ((old_val & SDL_HAT_RIGHT) && !(new_val & SDL_HAT_RIGHT)) queue_fake_joy_button(SDL_JOYBUTTONUP, 31);
-
-            if (!s_pending_joy_events.empty()) {
-                *ev = s_pending_joy_events.front();
-                s_pending_joy_events.erase(s_pending_joy_events.begin());
-                return 1;
-            }
-            continue;
-        }
-        if (ev->type == SDL_JOYAXISMOTION) {
-            SDL_JoystickID jid = ev->jaxis.which;
-            int axis = ev->jaxis.axis;
-            Sint16 val = ev->jaxis.value;
-
-            if (axis == 0 || axis == 6) {
-                int cur_x = 0;
-                if (val < -16000) cur_x = -1;
-                else if (val > 16000) cur_x = 1;
-
-                int old_x = s_axis_x_states[jid];
-                if (cur_x != old_x) {
-                    s_axis_x_states[jid] = cur_x;
-                    if (old_x == -1) queue_fake_joy_button(SDL_JOYBUTTONUP, 30);
-                    if (old_x == 1)  queue_fake_joy_button(SDL_JOYBUTTONUP, 31);
-                    if (cur_x == -1) queue_fake_joy_button(SDL_JOYBUTTONDOWN, 30);
-                    if (cur_x == 1)  queue_fake_joy_button(SDL_JOYBUTTONDOWN, 31);
-                }
-            } else if (axis == 1 || axis == 7) {
-                int cur_y = 0;
-                if (val < -16000) cur_y = -1;
-                else if (val > 16000) cur_y = 1;
-
-                int old_y = s_axis_y_states[jid];
-                if (cur_y != old_y) {
-                    s_axis_y_states[jid] = cur_y;
-                    if (old_y == -1) queue_fake_joy_button(SDL_JOYBUTTONUP, 29);
-                    if (old_y == 1)  queue_fake_joy_button(SDL_JOYBUTTONUP, 32);
-                    if (cur_y == -1) queue_fake_joy_button(SDL_JOYBUTTONDOWN, 29);
-                    if (cur_y == 1)  queue_fake_joy_button(SDL_JOYBUTTONDOWN, 32);
-                }
-            }
-            if (!s_pending_joy_events.empty()) {
-                *ev = s_pending_joy_events.front();
-                s_pending_joy_events.erase(s_pending_joy_events.begin());
-                return 1;
-            }
-            continue;
-        }
-        if (ev->type == SDL_JOYBUTTONDOWN || ev->type == SDL_JOYBUTTONUP) {
-            if (ev->jbutton.which != (SDL_JoystickID)-1 && ev->jbutton.padding1 != PORT_FAKE_MARK) {
-                if (SDL_JoystickFromInstanceID(ev->jbutton.which) != nullptr && !is_builtin_agpio(ev->jbutton.which)) {
-                    ev->jbutton.button = (Uint8)map_external_joystick_button(ev->jbutton.button);
-                } else if (g_portrait) {
-                    int b = ev->jbutton.button;
-                    if (b >= 29 && b <= 32 && port_joy_is_builtin(ev->jbutton.which)) ev->jbutton.button = (Uint8)portrait_dpad(b);
-                }
-            }
-            return 1;
-        }
-        return 1;
-    }
-    return 0;
+    return r;
 }
 #define SDL_RenderPresent(r)            launcher_present(r)
 #define SDL_RenderGetLogicalSize(r,w,h) launcher_get_logical(r,w,h)
@@ -6815,6 +6651,8 @@ static std::string pads_dir() {
 #ifdef NATIVE_BASE_PATH
     return base_p;
 #else
+    if (access("/mnt/sdcard/retroarch/config", F_OK) == 0) return "/mnt/sdcard/retroarch/config/";
+    if (access("/sdcard/retroarch/config", F_OK) == 0) return "/sdcard/retroarch/config/";
     return "/mnt/sdcard/retroarch/config/";
 #endif
 }
